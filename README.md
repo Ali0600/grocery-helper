@@ -472,24 +472,3 @@ Milestone history: [docs/MILESTONES.md](docs/MILESTONES.md).
 
 For personal use. The scrapers run at low frequency (weekly), cache aggressively, and
 respect each site's terms of service.
-
-## Experience Gained
-
-What building and running this project demonstrates:
-
-- Built an ETL pipeline that pulls 8 retail chains into one schema, and chose the sixth
-  source by measuring three candidate feeds against the gate's parse-quality thresholds.
-- Audited ~4,000 stored payloads and 2,700 products against their own photos: recovered
-  prices for ~21% of offers, lifted €/kg coverage 53% → 72%, reclassified 107 records.
-- Wrote ~1,650 backend pytest and ~475 mobile Jest tests behind a `--cov-fail-under=85`
-  floor, plus Hypothesis property tests (auto-generated inputs) that found four latent bugs.
-- Cut one test file from 20 live third-party HTTP calls to zero (3.4s → 0.28s), and built a
-  mutation harness that caught two tests passing for the wrong reason.
-- Built a 3-workflow GitHub Actions pipeline that gates the Lambda deploy and the EAS
-  over-the-air release on green CI, and files an issue that closes itself on recovery.
-- Migrated the backend from a sleeping PaaS to AWS Lambda with each week's data shipped inside
-  the deployment artifact, cutting a 30–60s cold-start scrape to a warm read: SAM/CloudFormation
-  IaC, GitHub OIDC with no stored keys, a deploy role scoped to one stack, and a weekly
-  scrape → gate → deploy pipeline where a failed data check leaves last week serving.
-- Hardened the deployed surface with two GitHub rulesets, SHA-pinned Actions, Dependabot
-  cut to CVEs only, a timing-safe admin token, and a non-root container image.
