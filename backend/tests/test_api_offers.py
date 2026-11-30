@@ -2,6 +2,7 @@
 scrape throttle) via TestClient with an in-memory DB. The TestClient is used WITHOUT a
 `with` block on purpose: lifespan (migrations + boot scrape) must not run in tests."""
 import json
+import time
 from datetime import timedelta
 
 import pytest
@@ -404,19 +405,172 @@ def test_recategorize_guarded_when_token_set(client, monkeypatch):
 # --------------------------------------------------------------------------- #
 # Scrape throttle
 # --------------------------------------------------------------------------- #
-def test_scrape_throttled_only_when_plz_has_rows(client, monkeypatch):
-    calls = []
+def _fake_scrapers(monkeypatch) -> list:
+    calls: list = []
     monkeypatch.setattr("app.scrapers.run.run_scrapers", lambda s, p: calls.append(p) or 5)
+    return calls
 
-    # 10115 already has offers: first scrape runs, immediate second is skipped.
+
+def _global_gap_elapsed() -> None:
+    """Move the last accepted scrape back past the global gap (module state the fixture
+    already resets), leaving every per-PLZ cooldown where it is."""
+    offers_api._last_any_scrape = time.monotonic() - offers_api._SCRAPE_MIN_GAP_S - 1
+
+
+def test_scrape_cooldown_applies_only_to_a_plz_with_rows(client, monkeypatch):
+    calls = _fake_scrapers(monkeypatch)
+
+    # 10115 already has offers: the first scrape runs; once the global gap has passed it is
+    # still inside its own cooldown, so it is skipped.
     first = client.post("/api/scrape?plz=10115").json()
     assert first["scraped"] == 5 and calls == ["10115"]
+    _global_gap_elapsed()
     second = client.post("/api/scrape?plz=10115").json()
     assert second["skipped"] is True and second["scraped"] == 0 and calls == ["10115"]
 
-    # An EMPTY PLZ scrapes even right after (cold-start path must never block).
-    third = client.post("/api/scrape?plz=20095").json()
-    assert "skipped" not in third and calls == ["10115", "20095"]
+    # 10117 has no rows, so it has no cooldown: past the gap it scrapes, and again past the
+    # next gap (the faked scraper writes nothing, so it still has no rows).
+    _global_gap_elapsed()
+    third = client.post("/api/scrape?plz=10117").json()
+    assert "skipped" not in third and calls == ["10115", "10117"]
+    _global_gap_elapsed()
+    fourth = client.post("/api/scrape?plz=10117").json()
+    assert "skipped" not in fourth and calls == ["10115", "10117", "10117"]
+
+
+def test_scrape_global_gap_applies_to_a_never_seen_plz(client, monkeypatch):
+    """The global gap bounds EVERY scrape, including one for a PLZ with no rows yet."""
+    calls = _fake_scrapers(monkeypatch)
+
+    assert client.post("/api/scrape?plz=10115").json()["scraped"] == 5
+    cold = client.post("/api/scrape?plz=10117").json()
+    assert cold["skipped"] is True and cold["scraped"] == 0 and cold["plz"] == "10117"
+    assert calls == ["10115"]
+
+    # The gap is the only thing that held it: once it passes, the same PLZ scrapes.
+    _global_gap_elapsed()
+    assert "skipped" not in client.post("/api/scrape?plz=10117").json()
+    assert calls == ["10115", "10117"]
+
+
+def test_scrape_global_gap_also_holds_a_plz_with_rows_past_its_cooldown(client, monkeypatch):
+    """A PLZ with offers whose own cooldown has passed is still held by the global gap."""
+    calls = _fake_scrapers(monkeypatch)
+
+    assert client.post("/api/scrape?plz=10115").json()["scraped"] == 5
+    # Its per-PLZ cooldown has passed; the last accepted scrape is still inside the gap.
+    offers_api._last_scrape_at["10115"] = time.monotonic() - offers_api._SCRAPE_COOLDOWN_S - 1
+    offers_api._last_any_scrape = time.monotonic()
+
+    held = client.post("/api/scrape?plz=10115").json()
+    assert held["skipped"] is True and held["scraped"] == 0
+    assert calls == ["10115"]
+
+
+def test_a_refused_scrape_does_not_move_the_throttle_clocks(client, monkeypatch):
+    """Only an accepted scrape records a time. A refused one leaves both clocks where they
+    were, so refused requests cannot keep the gap or a PLZ's cooldown from running out."""
+    calls = _fake_scrapers(monkeypatch)
+
+    assert client.post("/api/scrape?plz=10115").json()["scraped"] == 5
+    last_any = offers_api._last_any_scrape
+    last_plz = dict(offers_api._last_scrape_at)
+
+    for plz in ("10115", "10117"):  # held by the cooldown + gap, and by the gap alone
+        assert client.post(f"/api/scrape?plz={plz}").json()["skipped"] is True
+
+    assert calls == ["10115"]
+    assert offers_api._last_any_scrape == last_any
+    assert offers_api._last_scrape_at == last_plz
+
+
+@pytest.mark.parametrize("query", ["", "?plz="])
+def test_scrape_cold_start_maps_an_empty_plz_to_the_default(client, monkeypatch, query):
+    """The app's cold-start path: no PLZ (or an empty one) means the default PLZ, and the
+    first scrape after boot is never throttled — even for a PLZ with no rows yet."""
+    calls = _fake_scrapers(monkeypatch)
+    monkeypatch.setattr(settings, "default_plz", "10117")  # a PLZ with no rows
+
+    r = client.post(f"/api/scrape{query}")
+    assert r.status_code == 200
+    assert r.json()["plz"] == "10117" and "skipped" not in r.json()
+    assert calls == ["10117"]
+
+
+# Not five ASCII digits. The Arabic-Indic digits are a Unicode `\d` that `[0-9]` must not
+# accept; the trailing newline is one that a `$`-anchored Python regex would let through.
+BAD_PLZ = [
+    "1011",
+    "101150",
+    "abcde",
+    "1011a",
+    "10 15",
+    " 10115",
+    "10115 ",
+    "10115\n",
+    "-1011",
+    "".join(chr(0x0660 + d) for d in (1, 0, 1, 1, 5)),
+]
+
+
+@pytest.mark.parametrize("plz", BAD_PLZ)
+def test_scrape_rejects_a_malformed_plz_before_any_work(client, monkeypatch, plz):
+    calls = _fake_scrapers(monkeypatch)
+
+    r = client.post("/api/scrape", params={"plz": plz})
+
+    assert r.status_code == 422
+    assert calls == []
+    # Rejected before the throttle: a bad request must not use up the next caller's slot.
+    assert offers_api._last_any_scrape is None and offers_api._last_scrape_at == {}
+
+
+PLZ_ENDPOINTS = [
+    ("GET", "/api/offers"),
+    ("GET", "/api/offers/payloads"),
+    ("GET", "/api/offers/category-traces"),
+    ("GET", "/api/categories"),
+    ("GET", "/api/flyer-pages"),
+    ("GET", "/api/nearby-stores"),
+    ("POST", "/api/reset"),
+]
+
+
+@pytest.fixture()
+def no_outbound(monkeypatch):
+    """Keep the PLZ endpoints off the network and record whether any of them did work."""
+    work: list = []
+    monkeypatch.setattr("app.scrapers.run.run_scrapers", lambda s, p: work.append(("scrape", p)) or 0)
+    monkeypatch.setattr(
+        offers_api, "_resolve_plz_coords", lambda p: work.append(("resolve", p)) or (None, None)
+    )
+    return work
+
+
+@pytest.mark.parametrize("method,path", PLZ_ENDPOINTS)
+@pytest.mark.parametrize("plz", ["1011", "abcde", "10115\n"])
+def test_every_plz_endpoint_rejects_a_malformed_plz(client, no_outbound, method, path, plz):
+    before = len(client.db.scalars(select(Offer)).all())
+
+    r = client.request(method, path, params={"plz": plz})
+
+    assert r.status_code == 422
+    assert no_outbound == []
+    assert len(client.db.scalars(select(Offer)).all()) == before  # /api/reset deleted nothing
+
+
+@pytest.mark.parametrize("method,path", [e for e in PLZ_ENDPOINTS if e[0] == "GET"])
+@pytest.mark.parametrize("plz", ["10115", ""])
+def test_every_plz_endpoint_still_accepts_a_valid_or_empty_plz(client, no_outbound, method, path, plz):
+    assert client.request(method, path, params={"plz": plz}).status_code == 200
+
+
+def test_optimize_validates_the_plz_in_its_body(client):
+    body = {"categories": ["fruits"], "store_count": 1}
+    assert client.post("/api/optimize", json={**body, "plz": "abcde"}).status_code == 422
+    assert client.post("/api/optimize", json={**body, "plz": "10115\n"}).status_code == 422
+    assert client.post("/api/optimize", json={**body, "plz": "10115"}).status_code == 200
+    assert client.post("/api/optimize", json=body).status_code == 200
 
 
 def test_nearby_stores_is_rate_limited(client, monkeypatch):
@@ -440,6 +594,52 @@ def test_nearby_stores_is_rate_limited(client, monkeypatch):
     assert r1.status_code == r2.status_code == r3.status_code == 200
     assert r1.json() == r3.json() == []
     assert calls["n"] == 2  # the 3rd request was rate-limited → locator never invoked
+
+
+# Non-finite, overflowing (1e309 parses to inf), or outside the box around Germany. Each value
+# is paired with an in-range partner, so the one bad coordinate is the only reason to refuse.
+BAD_COORDS = [
+    ("nan", "13.4"),
+    ("52.52", "nan"),
+    ("inf", "13.4"),
+    ("52.52", "-inf"),
+    ("1e309", "13.4"),
+    ("46.9", "13.4"),
+    ("56.1", "13.4"),
+    ("52.52", "4.9"),
+    ("52.52", "16.1"),
+    ("-52.52", "13.4"),
+]
+
+
+@pytest.fixture()
+def locator_calls(monkeypatch) -> list:
+    """Record every coordinate that reaches the OSM locator, with an unlimited rate limiter."""
+    calls: list = []
+    monkeypatch.setattr(
+        "app.services.store_locator.nearby_stores", lambda lat, lng, **kw: calls.append((lat, lng)) or []
+    )
+    monkeypatch.setattr(
+        "app.services.store_locator.chain_branches",
+        lambda chain, lat, lng, **kw: calls.append((lat, lng)) or [],
+    )
+    monkeypatch.setattr(offers_api, "_NEARBY_LIMITER", RateLimiter(1000, 0, clock=lambda: 0.0))
+    return calls
+
+
+@pytest.mark.parametrize("chain", [None, "lidl"])
+@pytest.mark.parametrize("lat,lng", BAD_COORDS)
+def test_nearby_stores_rejects_coordinates_outside_germany(client, locator_calls, lat, lng, chain):
+    params = {"lat": lat, "lng": lng, **({"chain": chain} if chain else {})}
+
+    assert client.get("/api/nearby-stores", params=params).status_code == 422
+    assert locator_calls == []
+
+
+@pytest.mark.parametrize("lat,lng", [("52.52", "13.4"), ("47.0", "5.0"), ("56.0", "16.0")])
+def test_nearby_stores_accepts_coordinates_inside_germany(client, locator_calls, lat, lng):
+    assert client.get("/api/nearby-stores", params={"lat": lat, "lng": lng}).status_code == 200
+    assert locator_calls == [(float(lat), float(lng))]
 
 
 def test_health_exposes_the_running_commit_and_the_packaged_week(monkeypatch, tmp_path):

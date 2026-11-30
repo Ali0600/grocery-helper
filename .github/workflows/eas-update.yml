@@ -122,12 +122,9 @@ jobs:
       - name: Publish update to the production channel
         if: steps.check.outputs.has_token == 'true'
         working-directory: mobile
-        env:
-          # Inlined into the published JS bundle (EXPO_PUBLIC_*): the app's
-          # "Wipe & re-scrape" needs it once ADMIN_TOKEN is enforced on the backend.
-          # Extractable from the public bundle by design — a light guard, not a secret.
-          # Publishes still work while the secret is unset (the reset button 403s then).
-          EXPO_PUBLIC_ADMIN_TOKEN: ${{ secrets.EXPO_PUBLIC_ADMIN_TOKEN }}
+        # No EXPO_PUBLIC_* variables here: Expo inlines each one into the published bundle,
+        # so a credential set here would ship to every installed app. Pinned by
+        # mobile/src/__tests__/publicEnv.test.ts.
         run: |
           MSG="$(git log -1 --pretty=%s)"
           eas update --branch production --message "$MSG" --non-interactive

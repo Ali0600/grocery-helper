@@ -87,7 +87,7 @@ means temporarily lifting the no-bypass ruleset (`gh api … rulesets/<id>` enfo
 that branches off old `main` carries the value in its ancestry, so they must be rebased, closed,
 or deleted (Dependabot recreates its bumps from the clean `main`). Verify with a **fresh clone**:
 `git log --all -S <value>` + `git grep <value> $(git rev-list --all)` → zero.
-**Why it came up:** a personal PLZ (`10713`) had been hardcoded across backend/mobile/CI/docs in a
+**Why it came up:** a personal PLZ had been hardcoded across backend/mobile/CI/docs in a
 **public** repo; we replaced it with a neutral `10115` default sourced from gitignored `.env`, then
 rewrote all 139 commits to erase the 118 historical occurrences and closed the 4 branches still
 holding it.

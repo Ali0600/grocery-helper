@@ -218,11 +218,12 @@ class _FakeClient:
 
 def test_plz_centroid_parses_and_caches():
     sl._PLZ_CACHE.clear()
-    fc = _FakeClient([{"lat": "52.48509", "lon": "13.31325"}])
-    assert sl.plz_centroid("10115", client=fc) == (52.48509, 13.31325)
+    # Synthetic coordinates: the test is about parsing and caching, not about where 10115 is.
+    fc = _FakeClient([{"lat": "50.12345", "lon": "10.54321"}])
+    assert sl.plz_centroid("10115", client=fc) == (50.12345, 10.54321)
     assert fc.calls == 1
     # second lookup is served from cache (no request), even with a would-be-empty client
-    assert sl.plz_centroid("10115", client=_FakeClient([])) == (52.48509, 13.31325)
+    assert sl.plz_centroid("10115", client=_FakeClient([])) == (50.12345, 10.54321)
 
 
 def test_plz_centroid_empty_or_bad_is_none():

@@ -382,7 +382,7 @@ def test_empty_brochure_list_is_retried_once_and_succeeds():
     real = [_fake_offer()]
     s = _CountingScraper([RuntimeError("no active weekly brochure for rewe"), real])
 
-    result = s.fetch("10713", 52.5, 13.4)
+    result = s.fetch("10115", 52.5, 13.4)
 
     assert s.calls == 2, "an empty answer must be re-asked, not believed"
     assert result.offers == real
@@ -394,7 +394,7 @@ def test_brochure_that_parses_to_zero_offers_is_also_retried():
     real = [_fake_offer()]
     s = _CountingScraper([[], real])
 
-    result = s.fetch("10713", 52.5, 13.4)
+    result = s.fetch("10115", 52.5, 13.4)
 
     assert s.calls == 2
     assert result.offers == real
@@ -410,7 +410,7 @@ def test_the_retry_still_happens_when_sample_data_is_enabled(monkeypatch):
     monkeypatch.setattr("app.scrapers.bonial.settings.scrape_sample_fallback", True)
     s = _CountingScraper([[], []])
 
-    result = s.fetch("10713", 52.5, 13.4)
+    result = s.fetch("10115", 52.5, 13.4)
 
     assert s.calls == 2
     assert result.offers == ["SAMPLE"]
@@ -425,7 +425,7 @@ def test_http_error_is_NOT_retried():
                                 response=httpx.Response(403))
     s = _CountingScraper([err, [_fake_offer()]])
 
-    result = s.fetch("10713", 52.5, 13.4)
+    result = s.fetch("10115", 52.5, 13.4)
 
     assert s.calls == 1, "an HTTP error must degrade at once, not re-hit a blocked host"
     assert result.offers == [], "and degrading means serving nothing, not invented prices"
@@ -437,7 +437,7 @@ def test_retry_waits_the_configured_pause(monkeypatch):
     monkeypatch.setattr("app.scrapers.bonial.settings.scrape_thin_retry_s", 8.0)
     s = _CountingScraper([[], [_fake_offer()]])
 
-    s.fetch("10713", 52.5, 13.4)
+    s.fetch("10115", 52.5, 13.4)
 
     assert slept == [8.0], "re-asking instantly would just hit the same throttled response"
 
@@ -456,12 +456,12 @@ def test_a_failed_scrape_serves_NOTHING_by_default():
     """
     s = _CountingScraper([[], []])
 
-    result = s.fetch("10713", 52.5, 13.4)
+    result = s.fetch("10115", 52.5, 13.4)
 
     assert s.calls == 2, "the thin-retry must still happen"
     assert result.offers == [], "production must not invent offers for a chain that failed"
     # The store itself is still resolved — only the fabricated offers are gone.
-    assert result.chain == s.chain and result.plz == "10713"
+    assert result.chain == s.chain and result.plz == "10115"
 
 
 def test_the_dev_flag_brings_sample_data_back(monkeypatch):
@@ -471,7 +471,7 @@ def test_the_dev_flag_brings_sample_data_back(monkeypatch):
     monkeypatch.setattr("app.scrapers.bonial.settings.scrape_sample_fallback", True)
     s = _CountingScraper([[], []])
 
-    assert s.fetch("10713", 52.5, 13.4).offers == ["SAMPLE"]
+    assert s.fetch("10115", 52.5, 13.4).offers == ["SAMPLE"]
 
 
 def test_the_fallback_log_names_the_exception(caplog):
@@ -486,7 +486,7 @@ def test_the_fallback_log_names_the_exception(caplog):
 
     s = _CountingScraper([RuntimeError("no active weekly brochure for rewe")] * 2)
     with caplog.at_level(logging.WARNING, logger="app.scrapers.bonial"):
-        s.fetch("10713", 52.5, 13.4)
+        s.fetch("10115", 52.5, 13.4)
 
     fallback = [r for r in caplog.records if "serving no offers" in r.getMessage()
                 or "sample" in r.getMessage()]
@@ -507,7 +507,7 @@ def test_a_failed_scrape_shows_up_in_the_stats_snapshot():
     scraper = _CountingScraper([[], []])
     chain = scraper.chain  # read it off the scraper — BonialScraper is the LIDL flyer
     before = metrics.snapshot()["scrape_failures"].get(chain, 0)
-    scraper.fetch("10713", 52.5, 13.4)
+    scraper.fetch("10115", 52.5, 13.4)
     after = metrics.snapshot()
 
     assert after["scrape_failures"].get(chain, 0) == before + 1

@@ -60,6 +60,17 @@ API) + React Native (Expo) app. See [README.md](README.md) for the full picture.
   web; the backend already sends permissive CORS, so it talks to the local API.
 
 ## Important notes / gotchas
+- **Deploy status (checked 2026-11-30): the AWS Lambda stack (`infra/`) is NOT deployed.** There
+  is no `AWS_DEPLOY_ROLE_ARN` secret, so `ci.yml`'s deploy job skips and every `scrape.yml` run
+  fails at "Assume the deploy role". The API the app calls is the **Render** service
+  (`render.yaml`, the URL in `mobile/src/api.ts` / `eas.json`). Notes below that describe "the
+  deployed function" or the snapshot pipeline describe the Lambda design, not production.
+- **Merging to `main` does not redeploy Render.** No workflow has called a Render deploy hook
+  since #194, and `render.yaml` sets no `autoDeployTrigger` (Render keeps an existing service's
+  own setting when the field is omitted), so whether a merge deploys is a dashboard setting this
+  repo does not control. Treat a merged backend change as NOT live until `/health`'s `commit`
+  (Render's `RENDER_GIT_COMMIT`) shows it; ship it with a manual deploy in the Render dashboard.
+  A request wakes a sleeping instance, which then runs its boot scrape.
 - **The app has THREE VERTICALS and opens on a home screen** (2026-07-30; Drinks added
   2026-08-18): `HomeScreen` renders one big button per vertical, and `App.tsx` holds
   `vertical: Vertical | null` (`null` = home). There
@@ -442,8 +453,8 @@ API) + React Native (Expo) app. See [README.md](README.md) for the full picture.
   nearest-per-chain list as before. **The picker (`chain` set) centres on the PLZ's
   real centroid via Nominatim** (`plz_centroid`, cached), NOT the scraped-store
   coords: the scraped Store reuses the nearest *Lidl*, which can sit a district away
-  (a Wilmersdorf PLZ → a Schöneberg Lidl ~3 km off), which buried the user's actual
-  local Edeka past the 12-cap. The **general list keeps the scraped-store coords** so
+  (measured: a nearest Lidl ~3 km off, in the neighbouring district), which pushed the
+  Edeka closest to the PLZ itself past the 12-cap. The **general list keeps the scraped-store coords** so
   its Lidl/REWE stay consistent with the deals (deliberate split). Pure logic
   (`_select_nearest`, `_all_branches`, `plz_centroid` parsing) is fixture/fake-client
   tested — no live API in tests.
@@ -1875,7 +1886,7 @@ API) + React Native (Expo) app. See [README.md](README.md) for the full picture.
   live-update path is proven by web QA on react-native-web instead.
 - **The header shows ONLY the location pin — no PLZ text** (2026-07-16): six 38px icon actions plus a
   text block don't fit a phone. Adding the 6th (then Likes, now History) collapsed the location control 122px → 76px
-  and rendered "PLZ 10713" as **"P…"** at both 375 and 390pt (i.e. most iPhones, not just the SE).
+  and rendered "PLZ 10115" as **"P…"** at both 375 and 390pt (i.e. most iPhones, not just the SE).
   The chains subline ("Lidl · REWE · …") went with it. **The code is not lost**: the pin opens
   `PlzModal`, which shows it, and the pin's `accessibilityLabel` is
   `` `Change postal code, currently ${plz}` `` — so it stays ANNOUNCED to screen readers and the
@@ -2020,27 +2031,42 @@ API) + React Native (Expo) app. See [README.md](README.md) for the full picture.
   (`storage.clearAllData` → `multiRemove` every key **except the PLZ** + resets state to
   defaults, but **keeps the user's location** — a data reset shouldn't relocate them, so
   `onResetAll` just `revalidate(true)`s the current PLZ instead of jumping to `DEFAULT_PLZ`).
-  Server — *Re-scrape* (`api.scrape`, upsert) and *Wipe & re-scrape* (`api.resetDb` →
-  **`POST /api/reset`**). Destructive actions use an **inline two-tap confirm** (not
-  `Alert.alert`, which drops its buttons on react-native-web). `POST /api/reset` deletes
-  **all** offers then re-scrapes one PLZ (unlike `/api/scrape`'s in-place upsert, so it also
-  clears stale rows the scrape no longer touches). **Admin guard (2026-07-03)**: `/api/reset`
-  AND `/api/recategorize` require **`ADMIN_TOKEN`**. Empty is not "unguarded": on a DEPLOYED
-  instance (Lambda sets `AWS_LAMBDA_FUNCTION_NAME`; Render set `RENDER`/`RENDER_GIT_COMMIT`)
-  an empty token makes both endpoints 403 —
-  fail-closed, because a dashboard value that must be remembered forever is the kind that stays
-  unset. Local dev and CI (neither env var present) stay open, so no one needs to invent a token
-  headers stay out of access logs), compared timing-safe, failures logged with the client
-  host. The app sends `EXPO_PUBLIC_ADMIN_TOKEN` if present (local `mobile/.env`; OTA bundles
-  get it from the `EXPO_PUBLIC_ADMIN_TOKEN` GH secret injected in `eas-update.yml`).
-  **`/api/scrape` stays tokenless but throttled**: a PLZ that already has offers re-scrapes at
-  most once/10 min + a global 15s min-gap (skip → `scraped=0, skipped=true`); an **empty PLZ
-  always scrapes** so the app's cold-start on-demand path never blocks. **Validity filters use
+  Server — *Re-scrape* (`api.scrape`, upsert) only. Destructive actions use an **inline
+  two-tap confirm** (not `Alert.alert`, which drops its buttons on react-native-web).
+  **The app has NO admin action and holds NO admin credential** (the *Wipe & re-scrape*
+  button and its client token were removed 2026-11-30): every `EXPO_PUBLIC_*` value is
+  inlined into the published bundle, so a credential can never be one. Admin endpoints are
+  operator-only, called from outside the app.
+  `mobile/src/__tests__/publicEnv.test.ts` pins the full set of `EXPO_PUBLIC_*` names the app
+  reads and asserts `eas-update.yml` injects none — never put a credential in one.
+  `POST /api/reset` deletes **all** offers then re-scrapes one PLZ (unlike `/api/scrape`'s
+  in-place upsert, so it also clears stale rows the scrape no longer touches). **Admin guard
+  (2026-07-03)**: `/api/reset` AND `/api/recategorize` require **`ADMIN_TOKEN`**. Empty is not
+  "unguarded": on a DEPLOYED instance (Lambda sets `AWS_LAMBDA_FUNCTION_NAME`; Render sets
+  `RENDER`/`RENDER_GIT_COMMIT`) an empty token makes both endpoints 403 — fail-closed, because
+  a dashboard value that must be remembered forever is the kind that stays unset. Local dev
+  and CI (neither env var present) stay open, so no one needs to invent a token. The token
+  rides in an `X-Admin-Token` header (headers stay out of access logs), compared timing-safe,
+  failures logged with the client host. **To enable it on Render, generate a fresh random
+  value** (`python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`) and set it only
+  in Render → Environment; **never reuse a value that was ever shipped in an `EXPO_PUBLIC_`
+  variable** (or one copied from a local `.env`).
+  **`/api/scrape` stays tokenless but throttled** (2026-11-30): `plz` must be five ASCII
+  digits or the request is a **422 before any work** (omitted/empty → `DEFAULT_PLZ`, the
+  cold-start path); every scrape — including a PLZ the server has never seen — respects a
+  **global 15s min-gap**, and a PLZ that already has offers also re-scrapes at most once/10
+  min (skip → `scraped=0, skipped=true`). The decide-and-record step is under a lock, since
+  sync endpoints run on a thread pool. The same 5-digit check (`schemas.PLZ_PATTERN`, an
+  optional group so `""` still means "no PLZ") guards every endpoint that takes a `plz`,
+  including `/api/optimize`'s body. Only an accepted scrape records a time, so refused ones
+  cannot extend the gap or a cooldown. `/api/nearby-stores`' explicit `lat`/`lng` must be
+  finite and inside a box around Germany (`_DE_LAT`/`_DE_LNG` in `api/offers.py`), else 422.
+  **Validity filters use
   `berlin_today()`** (`app/validity.py`), not server-local `date.today()` — the host runs UTC.
   This filter is what keeps a STATIC weekly snapshot honest: validity is evaluated per
   request, so day-limited (Thu-Sat) deals and Rossmann's Friday week retire mid-week even
   though the database does not change until Sunday.
-  The wipe self-heals via the immediate re-scrape but comes back sparse on a
+  A `/api/reset` wipe self-heals via the immediate re-scrape but comes back sparse on a
   sample-fallback (re-run when the source is reachable).
 - **AI Recipes are offline-authored, OTA-shipped — NO runtime LLM/API** (`mobile/src/data/
   recipes.ts` + `RecipesModal`, "Recipes" header button). Deliberate per the user: no
@@ -2227,8 +2253,8 @@ API) + React Native (Expo) app. See [README.md](README.md) for the full picture.
   per-package bumps break `npm ci` (react-native 0.86 vs jest-expo@56's RN 0.85 peer). And
   **`mobile/.npmrc` pins the public registry** so that security fetch doesn't abort on an
   auto-injected `npm.pkg.github.com` (don't delete it). Deploy + OTA + **Codecov upload**
-  **skip gracefully** until their secrets exist (`RENDER_DEPLOY_HOOK_URL`, `EXPO_TOKEN`,
-  `CODECOV_TOKEN`), so CI stays green — the AWS ones are `AWS_DEPLOY_ROLE_ARN` and
+  **skip gracefully** until their secrets exist (`EXPO_TOKEN`, `CODECOV_TOKEN`), so CI stays
+  green — the AWS ones are `AWS_DEPLOY_ROLE_ARN` and
   `AWS_ARTIFACT_BUCKET`, and without them the deploy job skips with a warning rather than
   failing (apply `infra/bootstrap.yaml` once to create them). Python is
   **3.12 everywhere** now — Dockerfile, the Lambda runtime, CI, AND the local dev venv (recreate with

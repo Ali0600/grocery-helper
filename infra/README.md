@@ -1,5 +1,9 @@
 # Infrastructure
 
+> **Status: not deployed yet.** The deploy secret (`AWS_DEPLOY_ROLE_ARN`) has not been set, so
+> no workflow can deploy this stack, and the API the app calls is still the Render service in
+> [`../render.yaml`](../render.yaml). What follows describes the design as built.
+
 The backend is one AWS Lambda function in `eu-central-1` (Frankfurt) serving a week of deals
 that ships **inside its own deployment package** — `week.db`, a read-only SQLite file, next to
 the code. There is no database server and nothing to keep warm.

@@ -230,13 +230,13 @@ def _failing_dm(monkeypatch):
 def test_a_failed_dm_scrape_serves_nothing_by_default(monkeypatch):
     """dm's clearance feed is the ONLY source of a dm price, so an invented one has no real
     counterpart anywhere to correct it — the last place fabricated data should survive."""
-    result = _failing_dm(monkeypatch).fetch("10713")
+    result = _failing_dm(monkeypatch).fetch("10115")
     assert result.offers == []
     assert "(sample)" not in result.store_name
 
 
 def test_the_dev_flag_restores_dm_samples(monkeypatch):
     monkeypatch.setattr("app.scrapers.dm.settings.scrape_sample_fallback", True)
-    result = _failing_dm(monkeypatch).fetch("10713")
+    result = _failing_dm(monkeypatch).fetch("10115")
     assert len(result.offers) > 0
     assert result.store_name.endswith("(sample)")

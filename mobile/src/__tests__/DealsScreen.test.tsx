@@ -24,8 +24,6 @@ jest.mock('../api', () => ({
     categories: jest.fn(),
     stores: jest.fn(),
     scrape: jest.fn(),
-    resetDb: jest.fn(),
-    recategorize: jest.fn(),
     offerPayload: jest.fn(),
     offerPayloads: jest.fn(),
     nearbyStores: jest.fn(),
@@ -314,7 +312,7 @@ describe('DealsScreen — the History badge', () => {
 
 describe('DealsScreen — the header is pin-only', () => {
   it('drops the PLZ text but keeps it ANNOUNCED, so removing it visually is not an a11y regression', async () => {
-    // Six icon actions + a text block don't fit a phone: the 6th icon squeezed "PLZ 10713"
+    // Six icon actions + a text block don't fit a phone: the 6th icon squeezed "PLZ 10115"
     // to "P…" at 375/390pt. The pin stays; the code moves into the label.
     await seedCache();
     await renderScreen();

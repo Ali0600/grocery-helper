@@ -674,13 +674,6 @@ export default function DealsScreen({ vertical, onHome }: Props) {
     return `Re-scraped ${res.scraped} offers for ${plz}.`;
   }, [plz, revalidate]);
 
-  const onWipeServer = useCallback(async () => {
-    const res = await api.resetDb(plz);
-    await clearDealsCache();
-    await revalidate(true);
-    return `Wiped the server DB (removed ${res.deleted}) and re-scraped ${res.scraped} offers.`;
-  }, [plz, revalidate]);
-
   // Changing the sort inside a category records it for THAT category only (so picking €/kg
   // for Fruits can't leave household — where only ~25% of offers have a €/kg — sorted by it).
   // In "All" it sets the global mode, as before.
@@ -1103,7 +1096,7 @@ export default function DealsScreen({ vertical, onHome }: Props) {
             <Icon name="chevron-back" size={22} color={colors.text} />
           </Pressable>
           {/* Pin only. Six icon actions + a text block don't fit a phone: the 6th icon
-              squeezed "PLZ 10713" to "P…" at 375/390pt (the control collapsed 122px → 76px).
+              squeezed "PLZ 10115" to "P…" at 375/390pt (the control collapsed 122px → 76px).
               The code isn't lost — the pin opens PlzModal, and it stays ANNOUNCED to screen
               readers via the label below, so removing it visually isn't an a11y regression. */}
           <Pressable
@@ -1425,7 +1418,6 @@ export default function DealsScreen({ vertical, onHome }: Props) {
         onClearCache={onClearCache}
         onResetAll={onResetAll}
         onRescrape={onRescrape}
-        onWipeServer={onWipeServer}
       />
       <RecipesModal
         visible={recipesModal}
