@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+import threading
 import time
 from collections import Counter
 from dataclasses import asdict
@@ -20,6 +21,7 @@ from ..db import SessionDep
 from ..dedup import dedup_offers
 from ..models import FlyerPage, Offer, Store
 from ..schemas import (
+    PLZ_PATTERN,
     CategoryCount,
     NearbyStoreOut,
     OfferOut,
@@ -142,16 +144,24 @@ def _require_writable(request: Optional[Request] = None) -> None:
     )
 
 
-# On-demand scrape throttle: a PLZ that already has offers is re-scraped at most once
-# per cooldown, and scrape kickoffs are globally rate-limited — so a stranger hitting
-# the public URL can't hammer the flyer sites from this server. An EMPTY PLZ always
-# scrapes (the app's cold-start on-demand path and post-wipe rescrape must never block).
+# On-demand scrape throttle, two layers — so a stranger hitting the public URL can't
+# hammer the flyer sites from this server:
+#   * a GLOBAL minimum gap between any two accepted scrapes, applied to EVERY request,
+#     including a PLZ this server has never seen (each new PLZ is a full multi-site scrape,
+#     so the gap is the bound that matters);
+#   * a per-PLZ cooldown, applied only to a PLZ that already has offers (a PLZ with no rows
+#     has nothing cached to serve instead).
+# The PLZ itself is format-checked by the Query pattern before any of this runs.
 # `None` sentinels (not 0.0): time.monotonic() is small right after boot, and a 0-default
-# would read as "just scraped" and wrongly throttle the first minutes after a cold start.
+# would read as "just scraped" and wrongly throttle the first minutes after a cold start —
+# which is what keeps the app's cold-start scrape working.
+# The decide-and-record step holds a lock: FastAPI runs sync endpoints on a thread pool, so
+# without it two concurrent requests could both pass the gap check before either records.
 _SCRAPE_COOLDOWN_S = 600.0
 _SCRAPE_MIN_GAP_S = 15.0
 _last_scrape_at: dict = {}  # plz -> time.monotonic() of its last accepted scrape
 _last_any_scrape: Optional[float] = None
+_scrape_gate = threading.Lock()
 
 # Public store-lookup rate limit: /api/nearby-stores fans out to Overpass/Nominatim on a
 # cache miss, so a stranger iterating coordinates (the cache keys on ~110 m) could make THIS
@@ -162,13 +172,21 @@ _last_any_scrape: Optional[float] = None
 # and the goal is protecting our own outbound reputation); per-IP is a future refinement.
 _NEARBY_LIMITER = RateLimiter(capacity=30, refill_per_s=0.5)
 
+# Explicit coordinates for /api/nearby-stores must be finite and inside a generous box around
+# Germany (its extreme points are about 47.27-55.06 N and 5.87-15.04 E). The app serves only
+# German postcodes and never sends coordinates itself, so anything else is a 422 before the
+# rate limiter or any outbound lookup. The box alone already refuses NaN and +-inf (NaN fails
+# every comparison); `allow_inf_nan=False` states it outright, so it survives a wider box.
+_DE_LAT = (47.0, 56.0)
+_DE_LNG = (5.0, 16.0)
+
 
 @router.get("/offers", response_model=List[OfferOut])
 def list_offers(
     session: SessionDep,
     category: Optional[str] = None,
     chain: Optional[str] = None,
-    plz: Optional[str] = None,
+    plz: Optional[str] = Query(None, pattern=PLZ_PATTERN),
     source: Optional[str] = Query(None, pattern="^(coupon|flyer|clearance)$"),
     min_discount: Optional[float] = Query(None, ge=0, le=100),
     sort: str = Query("discount", pattern="^(discount|price)$"),
@@ -219,7 +237,7 @@ def offer_payload(session: SessionDep, offer_id: int):
 @router.get("/offers/payloads")
 def offer_payloads(
     session: SessionDep,
-    plz: Optional[str] = None,
+    plz: Optional[str] = Query(None, pattern=PLZ_PATTERN),
     vertical: Optional[str] = Query(None, pattern=_VERTICAL_PATTERN),
 ):
     """All raw payloads for a PLZ's (deduped) offers, keyed by offer id — lets the app
@@ -332,7 +350,7 @@ def offer_category_trace(session: SessionDep, offer_id: int):
 @router.get("/offers/category-traces")
 def offer_category_traces(
     session: SessionDep,
-    plz: Optional[str] = None,
+    plz: Optional[str] = Query(None, pattern=PLZ_PATTERN),
     vertical: Optional[str] = Query(None, pattern=_VERTICAL_PATTERN),
 ):
     """Every (deduped) offer's classification trace for a PLZ, keyed by offer id — the app
@@ -356,7 +374,7 @@ def offer_category_traces(
 @router.get("/categories", response_model=List[CategoryCount])
 def list_categories(
     session: SessionDep,
-    plz: Optional[str] = None,
+    plz: Optional[str] = Query(None, pattern=PLZ_PATTERN),
     vertical: Optional[str] = Query(None, pattern=_VERTICAL_PATTERN),
 ):
     """Categories that currently have offers, with counts (for filter chips).
@@ -426,7 +444,7 @@ def _ordered_pages(rows: List[FlyerPage]) -> List[FlyerPage]:
 
 
 @router.get("/flyer-pages")
-def flyer_pages(session: SessionDep, plz: Optional[str] = None):
+def flyer_pages(session: SessionDep, plz: Optional[str] = Query(None, pattern=PLZ_PATTERN)):
     """`{chain: [image_url, ...]}` — this week's brochure scans, ordered for reading.
 
     Keyed on CHAIN, with no `vertical` parameter: a flyer belongs to a shop, not to a
@@ -457,9 +475,9 @@ def flyer_pages(session: SessionDep, plz: Optional[str] = None):
 @router.get("/nearby-stores", response_model=List[NearbyStoreOut])
 def list_nearby_stores(
     session: SessionDep,
-    plz: Optional[str] = None,
-    lat: Optional[float] = None,
-    lng: Optional[float] = None,
+    plz: Optional[str] = Query(None, pattern=PLZ_PATTERN),
+    lat: Optional[float] = Query(None, ge=_DE_LAT[0], le=_DE_LAT[1], allow_inf_nan=False),
+    lng: Optional[float] = Query(None, ge=_DE_LNG[0], le=_DE_LNG[1], allow_inf_nan=False),
     chain: Optional[str] = None,
 ):
     """Nearby stores around the PLZ (or explicit lat/lng), from OpenStreetMap.
@@ -472,6 +490,7 @@ def list_nearby_stores(
 
     Rate-limited so a third party can't drive this endpoint's outbound Overpass/Nominatim
     fan-out unbounded (which would burn our IP's reputation with the free OSM services).
+    Explicit `lat`/`lng` must be finite and inside Germany (`_DE_LAT`/`_DE_LNG`), else 422.
     """
     if not _NEARBY_LIMITER.allow():
         logger.warning("nearby-stores rate limit reached; returning [] to protect the OSM fan-out budget")
@@ -532,15 +551,17 @@ def optimize(req: OptimizeRequest, session: SessionDep):
 
 @router.post("/scrape")
 def trigger_scrape(
-    session: SessionDep, plz: Optional[str] = None, request: Request = None
+    session: SessionDep,
+    plz: Optional[str] = Query(None, pattern=PLZ_PATTERN),
+    request: Request = None,
 ):
     """Scrape a postal code on demand and return the resolved store(s).
 
     Used by the app when the user sets/changes their PLZ. A store with a null
-    `market_code` means no real store resolved (sample-data fallback). Throttled:
-    a PLZ that already has offers is re-scraped at most once per cooldown (and
-    kickoffs are globally rate-limited) — the skip returns `scraped=0, skipped=True`.
-    An empty PLZ always scrapes, so the app's cold-start path never blocks.
+    `market_code` means no real store resolved (sample-data fallback). `plz` must be five
+    digits (else 422, before any work); omitted or empty means `settings.default_plz`.
+    Throttled: every scrape respects the global min-gap, and a PLZ that already has offers
+    is also re-scraped at most once per cooldown — a skip returns `scraped=0, skipped=True`.
 
     Answers 405 on a deployment serving a packaged snapshot (see `_require_writable`).
     """
@@ -549,18 +570,27 @@ def trigger_scrape(
     from ..scrapers.run import run_scrapers
 
     target = plz or settings.default_plz
-    now = time.monotonic()
     has_rows = (
         session.scalar(
             select(Offer.id).join(Store).where(Store.plz == target).limit(1)
         )
         is not None
     )
-    last_plz = _last_scrape_at.get(target)
-    on_cooldown = last_plz is not None and now - last_plz < _SCRAPE_COOLDOWN_S
-    too_soon = _last_any_scrape is not None and now - _last_any_scrape < _SCRAPE_MIN_GAP_S
-    if has_rows and (on_cooldown or too_soon):
-        logger.info("scrape skipped (throttled) for plz=%s", target)
+    with _scrape_gate:  # decide and record together; no I/O inside
+        now = time.monotonic()
+        last_plz = _last_scrape_at.get(target)
+        on_cooldown = has_rows and last_plz is not None and now - last_plz < _SCRAPE_COOLDOWN_S
+        too_soon = _last_any_scrape is not None and now - _last_any_scrape < _SCRAPE_MIN_GAP_S
+        accepted = not (too_soon or on_cooldown)
+        if accepted:
+            _last_scrape_at[target] = now
+            _last_any_scrape = now
+    if not accepted:
+        logger.info(
+            "scrape skipped (throttled: %s) for plz=%s",
+            "global gap" if too_soon else "per-PLZ cooldown",
+            target,
+        )
         stores = session.scalars(select(Store).where(Store.plz == target)).all()
         return {
             "plz": target,
@@ -572,8 +602,6 @@ def trigger_scrape(
             ],
         }
 
-    _last_scrape_at[target] = now
-    _last_any_scrape = now
     scraped = run_scrapers(session, target)
     stores = session.scalars(select(Store).where(Store.plz == target)).all()
     return {
@@ -607,7 +635,7 @@ def trigger_recategorize(
 @router.post("/reset")
 def trigger_reset(
     session: SessionDep,
-    plz: Optional[str] = None,
+    plz: Optional[str] = Query(None, pattern=PLZ_PATTERN),
     token: Optional[str] = None,
     x_admin_token: Optional[str] = Header(None),
     request: Request = None,

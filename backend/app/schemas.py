@@ -3,7 +3,14 @@ from __future__ import annotations
 from datetime import date
 from typing import List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+# A German postal code: exactly five ASCII digits. Spelled `[0-9]`, not `\d`, because
+# pydantic's default (Rust) regex engine treats `\d` as any Unicode digit. The group is
+# optional so an EMPTY value still validates: every endpoint maps "" to "no PLZ given"
+# (the default PLZ, or no filter), as it did before this check existed. Anything else that
+# is not five digits is a 422 before the endpoint body runs.
+PLZ_PATTERN = "^(?:[0-9]{5})?$"
 
 
 class OfferOut(BaseModel):
@@ -70,7 +77,7 @@ class NearbyStoreOut(BaseModel):
 class OptimizeRequest(BaseModel):
     categories: List[str]
     store_count: int = 1  # 1 = single best store, 2+ = cherry-pick across stores
-    plz: Optional[str] = None
+    plz: Optional[str] = Field(None, pattern=PLZ_PATTERN)
 
 
 class StoreBasket(BaseModel):

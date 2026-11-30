@@ -97,14 +97,6 @@ export type ScrapeResult = {
   stores: Store[];
 };
 
-// POST /api/reset — wiped the backend DB, then re-scraped. `deleted` = rows removed.
-export type ResetResult = {
-  plz: string;
-  deleted: number;
-  scraped: number;
-  stores: Store[];
-};
-
 // GET /api/offers/{id}/payload — the full raw source object the offer was scraped from
 // (flyer `content` dict / Lidl coupon dict). `payload` is null if it wasn't captured
 // (offer scraped before the field existed, or sample-data fallback).

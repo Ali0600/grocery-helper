@@ -11,7 +11,7 @@ import { AppModal } from './AppModal';
 import { fmtAsOf } from '../format';
 import { colors } from '../theme';
 
-type ActionKey = 'clearCache' | 'resetAll' | 'rescrape' | 'wipeServer';
+type ActionKey = 'clearCache' | 'resetAll' | 'rescrape';
 
 type Props = {
   visible: boolean;
@@ -23,7 +23,6 @@ type Props = {
   onClearCache: () => Promise<string>;
   onResetAll: () => Promise<string>;
   onRescrape: () => Promise<string>;
-  onWipeServer: () => Promise<string>;
 };
 
 export function OptionsModal({
@@ -35,7 +34,6 @@ export function OptionsModal({
   onClearCache,
   onResetAll,
   onRescrape,
-  onWipeServer,
 }: Props) {
   const [busy, setBusy] = useState<ActionKey | null>(null);
   const [pending, setPending] = useState<ActionKey | null>(null); // destructive: awaiting confirm
@@ -173,15 +171,6 @@ export function OptionsModal({
               title: `Re-scrape deals (${plz})`,
               subtitle: "Backend re-fetches this week's flyers and upserts them. Slow on a cold start.",
               fn: onRescrape,
-            })}
-            {renderAction({
-              k: 'wipeServer',
-              title: 'Wipe & re-scrape server DB',
-              subtitle:
-                'Deletes every stored offer on the server, then re-scrapes from scratch (removes stale rows too).',
-              destructive: true,
-              confirmLabel: 'Wipe & re-scrape',
-              fn: onWipeServer,
             })}
 
             {status ? (

@@ -6,7 +6,6 @@ import {
   OfferCategoryTrace,
   OfferPayload,
   PayloadMap,
-  ResetResult,
   ScrapeResult,
   Store,
   TraceMap,
@@ -19,10 +18,9 @@ import { Vertical } from './verticals';
 // NOT read eas.json's build-profile `env`, so production OTA bundles fall back to this.
 const BASE = process.env.EXPO_PUBLIC_API_URL ?? 'https://grocery-helper-sw6c.onrender.com';
 
-// Optional token for the destructive server reset; only needed if the backend sets
-// ADMIN_TOKEN. It rides in the public bundle, so it's a light guard against drive-by hits,
-// not a real secret. Leave unset for an open reset (matching /api/scrape).
-const ADMIN_TOKEN = process.env.EXPO_PUBLIC_ADMIN_TOKEN;
+// The app holds no admin credential and calls no admin endpoint: every EXPO_PUBLIC_* value
+// is inlined into the published bundle, so anything placed there is public. Maintenance
+// endpoints (/api/reset, /api/recategorize) are operator-only, called from outside the app.
 
 // A sleeping / redeploying free-tier backend times out or returns a 5xx the first time, then
 // succeeds once it's awake — so those are retried. A thrown `API 4xx` is a real client error
@@ -62,17 +60,12 @@ async function request<T>(
   }
 }
 
-// Reads retry twice — a cold start often needs a couple attempts to wake the backend. Writes
-// (scrape/reset) already use long timeouts, so one retry is enough of a safety net.
+// Reads retry twice — a cold start often needs a couple attempts to wake the backend. The one
+// write (scrape) already uses a long timeout, so one retry is enough of a safety net.
 const get = <T>(path: string, timeoutMs = 30000, retries = 2): Promise<T> =>
   request<T>(path, {}, timeoutMs, retries);
-const post = <T>(
-  path: string,
-  timeoutMs = 30000,
-  headers?: Record<string, string>,
-  retries = 1,
-): Promise<T> =>
-  request<T>(path, { method: 'POST', ...(headers ? { headers } : {}) }, timeoutMs, retries);
+const post = <T>(path: string, timeoutMs = 30000, retries = 1): Promise<T> =>
+  request<T>(path, { method: 'POST' }, timeoutMs, retries);
 
 export const api = {
   base: BASE,
@@ -165,18 +158,5 @@ export const api = {
   // A cold start + full scrape is slow, so allow a generous timeout.
   scrape(plz: string) {
     return post<ScrapeResult>(`/api/scrape?plz=${encodeURIComponent(plz)}`, 120000);
-  },
-
-  // Wipe the backend's stored offers and re-scrape this PLZ from scratch (Options →
-  // "Wipe & re-scrape server DB"). Destructive on the server; same generous timeout as
-  // scrape. The token rides in an X-Admin-Token header (not the query string, which
-  // would land in server access logs).
-  resetDb(plz: string) {
-    const q = new URLSearchParams({ plz });
-    return post<ResetResult>(
-      `/api/reset?${q.toString()}`,
-      120000,
-      ADMIN_TOKEN ? { 'X-Admin-Token': ADMIN_TOKEN } : undefined,
-    );
   },
 };

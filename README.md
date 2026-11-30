@@ -12,10 +12,12 @@ the cheapest basket across one or two stores.
 > Berlin prices, resolved from your postal code through the Lidl Plus endpoints, the
 > meinprospekt weekly-flyer feed and dm's clearance API. Eight chains are what make the
 > basket optimizer, the per-product grouping and the **Compare Stores** face-off worth
-> having. The **backend runs on AWS Lambda**, serving each week's deals from a database
-> that ships inside its own deployment package — so there is no server to wake up and no
-> cold-start scrape. The iOS app ships through **EAS → TestFlight** (build 1.1.0) with OTA
-> updates — new code delivered straight to the phone, without an App Store release.
+> having. The **live API runs on Render** (the Docker web service in
+> [`render.yaml`](render.yaml)), which is what the app calls. An AWS Lambda version, which
+> ships each week's deals inside its own deployment package, is built as IaC under
+> [`infra/`](infra/) but **has not been deployed yet**. The iOS app ships through
+> **EAS → TestFlight** (build 1.1.0) with OTA updates — new code delivered straight to the
+> phone, without an App Store release.
 > See [Deploy](#deploy-the-backend-aws-lambda) and [Roadmap](#roadmap).
 
 ## Highlights
@@ -150,8 +152,9 @@ the cheapest basket across one or two stores.
   a legacy pre-migration database is auto-stamped rather than re-created.
 - **CI/CD pipeline (GitHub Actions)** — every push and PR runs test, lint, type-check and
   Docker-build gates in parallel (backend `pytest` **with coverage reporting** + mobile
-  **Jest**, ruff, ESLint, `tsc`), plus a build of the arm64 Lambda package itself. Production
-  deploys run `sam deploy` through a short-lived OIDC role, and only when the build is green. Mobile updates ship over the air through EAS Update. A
+  **Jest**, ruff, ESLint, `tsc`), plus a build of the arm64 Lambda package itself. A Lambda
+  deploy job (`sam deploy` through a short-lived OIDC role, only when the build is green) is
+  wired up but inactive until the AWS deploy role exists. Mobile updates ship over the air through EAS Update. A
   scheduled weekly data-refresh cron **retries and opens a GitHub issue on failure**. The
   pipeline uses least-privilege permissions, dependency caching and concurrency control,
   and **Dependabot raises pull requests for security advisories only** — routine version
@@ -174,15 +177,16 @@ the cheapest basket across one or two stores.
   saved-stores list.
 - **Resilient scraping design** — a store-agnostic normalization layer and fall-back data
   paths, so a single upstream change never takes the app down.
-- **In-app maintenance/admin controls** — an Options panel with data-lifecycle actions on
-  both sides: clear the on-device cache, reset the app completely, re-scrape on demand, and
-  wipe and reseed the database via `POST /api/reset`. An operator can recover from a stale
-  cache or bad data with one tap, without a redeploy.
+- **In-app maintenance controls** — an Options panel with data-lifecycle actions: clear the
+  on-device cache, reset the app completely, and re-scrape on demand. A stale cache is one tap
+  to fix, without a redeploy. The admin-only wipe (`POST /api/reset`) is not in the app: the
+  app ships no credentials, since every `EXPO_PUBLIC_*` value is readable in the bundle.
 - **Hardened public API surface** — destructive endpoints need an `ADMIN_TOKEN`, sent as an
   `X-Admin-Token` header and compared in constant time, and failed attempts are logged with
-  the client host. The on-demand scrape is throttled (per-PLZ cooldown + global rate limit),
-  so third parties can't hammer the upstream flyer sites through the server — while the
-  app's own cold-start scrape path stays open.
+  the client host. The on-demand scrape is throttled (a global minimum gap on every scrape,
+  plus a per-PLZ cooldown once a PLZ has offers), so third parties can't hammer the upstream
+  flyer sites through the server, and every `plz` parameter must be five digits (or empty,
+  meaning the default PLZ) or the request is rejected before any work.
 - **Day-aware deal validity** — the app reads each offer's true on-sale window from a
   per-record validity field the feed buries, with the right timezone via `zoneinfo`. So
   day-limited specials (weekend-only deals, say) are badged with their days and can be
@@ -225,8 +229,8 @@ the cheapest basket across one or two stores.
 | ---------- | ------------------------------------------------- |
 | Mobile app | React Native (Expo), TypeScript                   |
 | Backend    | Python, FastAPI, SQLAlchemy 2.0, Pydantic v2      |
-| Database   | SQLite (local dev, and the deployed week) / PostgreSQL (compose) |
-| Infra      | AWS Lambda + SAM/CloudFormation, Docker, Docker Compose |
+| Database   | SQLite (local dev, and the live Render service's ephemeral disk) / PostgreSQL (compose) |
+| Infra      | Render (Docker web service, `render.yaml`) live; AWS Lambda + SAM/CloudFormation in `infra/` (not yet deployed); Docker Compose |
 
 ## Repository layout
 
@@ -280,16 +284,22 @@ docker compose up --build
 
 ### Deploy the backend (AWS Lambda)
 
+> **Status: not deployed.** The AWS part of the
+> [one-time setup](#one-time-setup-to-activate-deploy--ota) is not finished (there is no
+> `AWS_DEPLOY_ROLE_ARN` secret), so CI's deploy job skips and the weekly `scrape.yml` run fails
+> at its AWS sign-in step. The API the app calls is still the Render service in
+> [`render.yaml`](render.yaml). The rest of this section describes the Lambda design as built.
+
 The backend is one AWS Lambda function in Frankfurt, and **each week's deals ship inside its
 deployment package** as a read-only SQLite file. Everything is Infrastructure-as-Code in
 [`infra/`](infra/) — a SAM/CloudFormation stack, deployed from GitHub Actions through OIDC,
 with no AWS keys stored anywhere. Setup is one manual CloudFormation apply; see
 [`infra/README.md`](infra/README.md).
 
-The interesting part is why the data travels with the code. The previous host slept after 15
-minutes of idling and gave the container a disk that did not survive, so on every cold start
-the app rebuilt its data from scratch: ~15 scraping requests, 30–60 seconds before the API
-would answer anything. The wait was never the host starting up — it was the data having
+The interesting part is why the data travels with the code. Render, which still serves the API,
+sleeps after 15 minutes of idling and gives the container a disk that does not survive, so on
+every cold start the app rebuilds its data from scratch: ~15 scraping requests, 30–60 seconds
+before the API answers anything. The wait is not the host starting up — it is the data having
 nowhere to live.
 
 Shipping the week as part of the artifact also makes a bad week unshippable. The weekly
@@ -327,7 +337,7 @@ remotely, and in `mobile/app.json` (`ios.bundleIdentifier`). Set `EXPO_PUBLIC_AP
 | GET    | `/api/stores`     | Known stores                                     |
 | GET    | `/api/nearby-stores` | Nearest branch of each major chain near a PLZ (OSM); `active` flag for chains we scrape |
 | POST   | `/api/optimize`   | Cheapest basket across 1–2 stores                |
-| POST   | `/api/scrape`     | Re-run scrapers on demand (throttled: per-PLZ cooldown + global rate limit) |
+| POST   | `/api/scrape`     | Re-run scrapers on demand (`plz` must be 5 digits; throttled: global min-gap on every scrape + per-PLZ cooldown) |
 | POST   | `/api/recategorize` | Re-apply the classifier to stored offers (requires `X-Admin-Token`; **denied on a deployed instance until `ADMIN_TOKEN` is set**) |
 | POST   | `/api/reset`      | Wipe all offers + re-scrape (weekly refresh; requires `X-Admin-Token`; **denied on a deployed instance until `ADMIN_TOKEN` is set**) |
 | GET    | `/api/scrape-stats` | Outbound calls to the scraped sites, by source/host (total + a timestamped recent-calls log); on-demand dashboard at `/stats` (Refresh button) |
@@ -430,9 +440,9 @@ Three workflows under [`.github/workflows/`](.github/workflows/):
 
 | Workflow | Trigger | What it does |
 |----------|---------|--------------|
-| `ci.yml` | push / PR to `main` | Backend `ruff` + `pytest`, mobile ESLint + `tsc`, a backend Docker image build, and a build of the arm64 Lambda package (which is where a dependency with no aarch64 wheel fails, on the PR rather than mid-deploy). On green pushes to `main` it deploys the backend, carrying the live week's data forward. |
+| `ci.yml` | push / PR to `main` | Backend `ruff` + `pytest`, mobile ESLint + `tsc`, a backend Docker image build, and a build of the arm64 Lambda package (which is where a dependency with no aarch64 wheel fails, on the PR rather than mid-deploy). On green pushes to `main` its Lambda deploy job deploys the backend, carrying the live week's data forward; it skips until the AWS deploy role exists. |
 | `eas-update.yml` | after a green CI run on `main` + manual | Publishes an EAS Update (OTA) to the `production` channel — gated on a successful CI run (via `workflow_run`), and only when `mobile/**` changed, so a failing build can't reach users. |
-| `scrape.yml` | Sunday cron + manual | Scrapes the week (flyers are weekly, spent by Sunday), exports exactly what the API will serve, runs the data gate on **those files**, and deploys only if it passes — so a bad week never reaches the app and last week keeps serving. Opens a self-alerting failure issue that closes itself on recovery. A `verify_only` dispatch re-checks the deployed data without scraping. |
+| `scrape.yml` | Sunday cron + manual | Scrapes the week (flyers are weekly, spent by Sunday), exports exactly what the API will serve, runs the data gate on **those files**, and deploys only if it passes — so a bad week never reaches the app and last week keeps serving. Opens a self-alerting failure issue that closes itself on recovery. A `verify_only` dispatch re-checks the deployed data without scraping. Needs the AWS deploy role: until it exists, every run fails at sign-in. |
 
 Least-privilege permissions, dependency caching and concurrency cancellation apply
 throughout. CI is hermetic: the tests use JSON fixtures, so they need no network and no
@@ -440,8 +450,9 @@ secrets.
 
 ### One-time setup (to activate deploy + OTA)
 
-The deploy and EAS Update steps **skip quietly** until their secrets exist, so CI is green
-out of the box. To turn them on:
+The CI deploy and EAS Update steps **skip quietly** until their secrets exist, so CI is green
+out of the box (the weekly `scrape.yml` does not skip: it fails until the AWS role exists). To
+turn them on:
 
 **Gated AWS deploy** (deploy only when CI is green):
 1. An AWS account that can be billed, in `eu-central-1`. This runs inside the **Always Free**
