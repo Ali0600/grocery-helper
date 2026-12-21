@@ -11,7 +11,8 @@ Skip trivial forks (a name, a colour, a one-line default). This is for decisions
 alternatives.
 
 > Started 2026-08-09 and backfilled from that session plus the one before it. Earlier decisions
-> live in `CLAUDE.md`'s notes and in PR bodies; they were not retro-fitted here.
+> live in the area notes under `docs/` (moved out of `CLAUDE.md` on 2026-12-21) and in PR bodies;
+> they were not retro-fitted here.
 
 ---
 

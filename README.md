@@ -246,6 +246,7 @@ grocery-helper/
 │       ├── models.py   # SQLAlchemy ORM models
 │       └── main.py     # app entrypoint (lifespan: create tables + seed)
 ├── mobile/             # Expo app (added next)
+├── docs/               # notes by area; CLAUDE.md says which file covers what
 └── docker-compose.yml  # Postgres + API for prod-like runs
 ```
 
