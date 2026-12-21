@@ -2,7 +2,7 @@
 
 How Grocery, Drugstore and Drinks are split, and the two drugstore chains (Rossmann, dm).
 
-Moved word for word from `CLAUDE.md` on 2026-12-21, in the original order, so "above" and
+Moved from `CLAUDE.md` on 2026-12-21, in the original order, so "above" and
 "below" refer to this file unless listed here. Add new notes on this area here, not there.
 
 > Notes here that say "the deployed function", "the weekly pipeline" or "the packaged week"
@@ -158,9 +158,9 @@ Moved word for word from `CLAUDE.md` on 2026-12-21, in the original order, so "a
     rewe/edeka/edeka_center/rossmann 5, dm 6.
     - **Gated behind `--post-reset`, which `scrape.yml` passes**, because a chain empties
       legitimately between brochures (Rossmann's week ends Friday, so on a Saturday it really does
-      serve ~2). Right after the weekly wipe-and-re-scrape every chain should be full, so a thin
-      one there is an incident. The flag **defaults off**, so `test_workflows.py` pins that the
-      workflow passes it AND that the gate step runs after the reset — otherwise the gate silently
+      serve ~2). Right after the weekly scrape into a new `week.db` every chain should be full, so a
+      thin one there is an incident. The flag **defaults off**, so `test_workflows.py` pins that the
+      workflow passes it AND that the gate step sits between the scrape and the deploy — otherwise the gate silently
       goes blind again with every `test_verify_deals.py` case still green.
     - **An ABSENT chain can never appear here** (it has no key to count), so the two checks
       partition cleanly: absent → `chains`, present-but-thin → `min_chain_offers`. That's why this
@@ -248,8 +248,10 @@ Moved word for word from `CLAUDE.md` on 2026-12-21, in the original order, so "a
   - **New `Offer.source = "clearance"`** (a third value beside coupon/flyer); `/api/offers`'
     `source` query pattern had to be widened or filtering on it 422s.
   - **`valid_from`/`valid_to` are NULL** — dm publishes no end date; an item runs until sold out.
-    NULL passes every serve-time validity filter, so the **weekly Sunday `/api/reset` is what
-    clears sold-out items**; between resets `/api/scrape` only upserts, so the set can only grow.
+    NULL passes every serve-time validity filter, so **only starting from an empty database clears
+    sold-out items**: on Render that is a restart (the disk is ephemeral, so the boot scrape
+    refills it) or a manual `/api/reset`; in the Lambda design it is each week's new `week.db`.
+    `/api/scrape` only upserts, so between those the set can only grow.
   - **The clearance list is volatile** (251 → 250 within an hour of probing), so
     `verify_deals.py`'s drugstore profile leans on **`chains >= 2`**, not a tight offers floor:
     a size swing is normal, a chain dropping to 1 is not. Only one week has been observed.

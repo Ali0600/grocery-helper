@@ -2,7 +2,7 @@
 
 SQLite and Alembic, the per-unit price pipeline, raw payloads, Bio, and the guarded endpoints.
 
-Moved word for word from `CLAUDE.md` on 2026-12-21, in the original order, so "above" and
+Moved from `CLAUDE.md` on 2026-12-21, in the original order, so "above" and
 "below" refer to this file unless listed here. Add new notes on this area here, not there.
 
 > Notes here that say "the deployed function", "the weekly pipeline" or "the packaged week"
@@ -197,5 +197,5 @@ Moved word for word from `CLAUDE.md` on 2026-12-21, in the original order, so "a
   This filter is what keeps a STATIC weekly snapshot honest: validity is evaluated per
   request, so day-limited (Thu-Sat) deals and Rossmann's Friday week retire mid-week even
   though the database does not change until Sunday.
-  A `/api/reset` wipe self-heals via the immediate re-scrape but comes back sparse on a
-  sample-fallback (re-run when the source is reachable).
+  A `/api/reset` wipe self-heals via the immediate re-scrape but comes back
+  without any chain whose scrape failed (re-run when the source is reachable).

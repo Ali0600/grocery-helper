@@ -2,7 +2,7 @@
 
 The second layer under a category, `backend/app/product_group.py`, which the Basket keys on.
 
-Moved word for word from `CLAUDE.md` on 2026-12-21, in the original order, so "above" and
+Moved from `CLAUDE.md` on 2026-12-21, in the original order, so "above" and
 "below" refer to this file unless listed here. Add new notes on this area here, not there.
 
 > Notes here that say "the deployed function", "the weekly pipeline" or "the packaged week"
@@ -17,12 +17,12 @@ Moved word for word from `CLAUDE.md` on 2026-12-21, in the original order, so "a
   from the **name** (the `category_path` leaf is too unreliable: "Aprikosen"→
   Steinobst, "Mix Tafeltrauben"→an attribute node, coupons→no path). Curated
   per-category keyword→German-label map, specific→generic (so "Seelachs" beats
-  "Lachs"); produce/meat/fish/cheese/dairy/bakery **+ soft_drinks + snacks** are mapped,
-  everything else → `(None, None)`. **snacks** groups by type — Chips/Nüsse/Cracker/
+  "Lachs"); **every category is mapped except `other`** (since 2026-08-10, see below), which
+  returns `(None, None)`, as does a name no token matches. **snacks** groups by type — Chips/Nüsse/Cracker/
   Studentenfutter (~75% of a Berlin PLZ; Chips before Nüsse so "Erdnussflips"→Chips;
   Studentenfutter before Nüsse so "Alesto Trail Mix"→Studentenfutter, not the "alesto"
-  nut-brand keyword). **soft_drinks** groups by beverage *type* — Kaffee/Tee/Cola/
-  Limonade/Saft/Wasser/Energy/Schorle/Smoothie (~92% of a Berlin PLZ); since beverage brands
+  nut-brand keyword). **soft_drinks** groups by beverage *type* — Tee/Cola/
+  Limonade/Saft/Wasser/Energy/Schorle/Smoothie/Sirup (coffee is its own category; ~92% of a Berlin PLZ); since beverage brands
   span types (Volvic → water/tea/juice), the type-word groups come first and each brand's
   keyword sits in its PRIMARY type *after* them (so "Volvic Tee"→Tee, "Volvic naturelle"→
   Wasser). Guard: `" spezi"` (leading space) avoids the "…-Spezialsalz" trap; `"tea"` catches
@@ -180,7 +180,7 @@ Moved word for word from `CLAUDE.md` on 2026-12-21, in the original order, so "a
   unnameable (changed 2026-07-29; it costs ~12 extra headers across 8 categories). `buildSections`
   pushes groups **unconditionally**: a `byGroup` entry is created as `[o]` and only grown, so a
   length guard there is a branch no test can fail. `label: null` on the bucket now means "not one
-  offer in this category carries a sub-group" — i.e. a category `product_group` doesn't map
-  (pantry, sweets, alcoholic…), which must keep rendering as a plain flat list. Grouping makes
+  offer in this category carries a sub-group" — i.e. `other`, the one category `product_group` doesn't
+  map, or a list where no name matched, which must keep rendering as a plain flat list. Grouping makes
   category mis-classification *visible* (a peach-flavoured drink lands under
   "Pfirsich"), so it's a good lens for tuning `categories.py`.
