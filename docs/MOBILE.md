@@ -2,7 +2,7 @@
 
 Deals screen, filters, basket, history, modals, gestures, caches and the OTA prompt.
 
-Moved word for word from `CLAUDE.md` on 2026-12-21, in the original order, so "above" and
+Moved from `CLAUDE.md` on 2026-12-21, in the original order, so "above" and
 "below" refer to this file unless listed here. Add new notes on this area here, not there.
 Cross-reference: "the verticals note" is in `docs/VERTICALS.md`. The Options view is in
 `docs/BACKEND.md`, Recipes and the Basket's per-item picker in `docs/recipes.md`.
@@ -353,13 +353,12 @@ Cross-reference: "the verticals note" is in `docs/VERTICALS.md`. The Options vie
   mid-word), ranked by shared-name-token count then price, capped at 8; (3) product **group** for
   brandless items (18% of offers; "Rispentomaten"→ other Tomaten). The **clock badge = entries with
   an exact match on sale now** (`onSaleCount`), not the list size — hides at 0.
-  **The History write sits BEFORE the basket de-dupe** in `onAddToBasket`, deliberately: the basket
-  key is coarse (two different melons collapse to `melon`) while History keeps the specific product,
-  so a second product in an already-basketed sub-category must still be recorded. That line is
-  **unreachable from any non-gesture route** — the detail's Basket button is `disabled` once the
-  sub-category is in the basket — so jest can't cover it (moving the call passes the whole suite);
-  proven instead by web QA, where two Zott yoghurts collapsed to one `yogurt` basket key while
-  History kept both.
+  **The History write runs only when the press ADDS** (`onToggleBasket`, since 2026-08-19). The
+  basket key is coarse (two different melons collapse to `melon`), so pressing Basket on a second
+  product in an already-basketed sub-category is a removal and records nothing. Until then the
+  write sat *before* the basket de-dupe so that second product was recorded too; the toggle made
+  that incoherent (see "Deal-detail buttons mirror the swipes" below). Pinned by
+  `DealsScreen.test.tsx`, "does NOT record a product whose press was a REMOVAL".
   **Storage keeps the wire key `'likedItems'`** (same shape, so a rename would only cost a
   migration), but the fields moved `likedPriceCents`/`likedAt` → `addedPriceCents`/`addedAt`.
   `getStoredHistory` **reads either spelling and `setStoredHistory` writes both** for now: the old

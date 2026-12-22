@@ -2,7 +2,7 @@
 
 The Lambda design, TestFlight builds, GitHub Actions, the data gate, Dependabot, Python version.
 
-Moved word for word from `CLAUDE.md` on 2026-12-21, in the original order, so "above" and
+Moved from `CLAUDE.md` on 2026-12-21, in the original order, so "above" and
 "below" refer to this file unless listed here. Add new notes on this area here, not there.
 
 > Notes here that say "the deployed function", "the weekly pipeline" or "the packaged week"
@@ -55,9 +55,10 @@ Moved word for word from `CLAUDE.md` on 2026-12-21, in the original order, so "a
     is live; the weekly pipeline polls `data_built_at` for the week it just packaged.
   - **Only published postal codes work.** The app no longer scrapes on demand — an unpublished
     PLZ honestly reads "no deals published yet". `SCRAPE_PLZ` (a secret) is the one published.
-  - **Render is still reachable during the cutover** (`https://grocery-helper-sw6c.onrender.com`)
-    and its `RENDER*` markers are still honoured, because old app bundles keep calling it
-    until the OTA lands. `render.yaml` and those fallbacks go in the cleanup PR.
+  - **Render is production** (`https://grocery-helper-sw6c.onrender.com`): the cutover to Lambda
+    has not happened, and published app builds call Render. Keep `render.yaml` and the `RENDER*`
+    markers (`is_deployed()`, `/health`'s `commit`) until the Lambda stack is live, the mobile
+    app points at it by OTA and old bundles have stopped calling Render; only then remove them.
   - iOS / TestFlight config: `mobile/eas.json` (production profile; `EXPO_PUBLIC_API_URL` →
     the Render URL until the mobile cutover, then the Function URL) + `mobile/app.json`
     (`ios.bundleIdentifier` `com.groceryhelper.berlin`, EAS project `@mhassan0600/grocery-helper`,

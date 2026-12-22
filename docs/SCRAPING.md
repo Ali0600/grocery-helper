@@ -2,7 +2,7 @@
 
 Sources, chains, brochure discovery, pacing, failure behaviour, dedup and the store directory.
 
-Moved word for word from `CLAUDE.md` on 2026-12-21, in the original order, so "above" and
+Moved from `CLAUDE.md` on 2026-12-21, in the original order, so "above" and
 "below" refer to this file unless listed here. Add new notes on this area here, not there.
 Cross-reference: the "E-center duplicate filter" is in `docs/MOBILE.md`.
 
@@ -90,8 +90,8 @@ Cross-reference: the "E-center duplicate filter" is in `docs/MOBILE.md`.
   spaces, so cross-brochure spelling variants match — keeping the **richest** copy (has
   `price_per_unit`, then a discount, then flyer). Cut a Berlin PLZ ~1322→~738 live
   offers. The DB still stores the dups (serve-time only); a scrape-time
-  reconcile/purge would also shrink the table but risks wiping real data on a
-  sample-fallback, so it's deferred.
+  reconcile/purge would also shrink the table but risks wiping real data when a
+  scrape fails, so it's deferred.
 
 ## Nearby-stores directory
 
@@ -136,9 +136,9 @@ Cross-reference: the "E-center duplicate filter" is in `docs/MOBILE.md`.
   honoring `Retry-After` (secs or HTTP-date) capped at `scrape_retry_cap_s` (30s so the weekly job
   can't hang), with exponential backoff otherwise — **403 is never retried** (a hard block; retrying
   worsens it). When retries are exhausted (or on a 403) it calls `metrics.record_throttle(host,
-  status)` and hands back the last response, so the scrapers' existing fail-soft-to-samples still
-  fires but the throttle is now **logged + metered** instead of vanishing (a 429 was previously
-  indistinguishable from "served samples"). Pacing is a **module-global** lock (shared across the
+  status)` and hands back the last response, so the scraper still fails soft (to no offers; to
+  samples only where `scrape_sample_fallback` is on) but the throttle is now **logged + metered**
+  instead of vanishing. Pacing is a **module-global** lock (shared across the
   per-chain clients; process-local, matches the single free-tier worker); **tests set the gap+jitter
   to 0** (`tests/conftest.py`) so the suite never sleeps (retry logic is still tested via
   `test_http.py`, which monkeypatches `time.sleep`). `GET /api/scrape-stats` (JSON) shows totals
@@ -213,7 +213,8 @@ Cross-reference: the "E-center duplicate filter" is in `docs/MOBILE.md`.
   **The throttle's real shape is HTTP 200 with LESS CONTENT, not an error** (proven from Render
   logs, 2026-07-19): the publisher page answers 200 with an **empty brochure list**, or lists a
   brochure whose pages parse to **zero offers**. Nothing fails, so `tracked_client`'s status-retry
-  never sees it, `throttled_total` stays 0, and the chain quietly serves samples. `fetch` therefore
+  never sees it, `throttled_total` stays 0, and the chain ends up with no offers (before 2026-08-17
+  it quietly served samples). `fetch` therefore
   **re-asks once after `settings.scrape_thin_retry_s` (8s) before believing an empty answer** —
   retrying **only** its own `RuntimeError` ("no active weekly brochure" / "returned no flyer
   offers"), never an HTTP error, since 5xx/429 are already retried upstream and a 403 is a hard
@@ -222,9 +223,10 @@ Cross-reference: the "E-center duplicate filter" is in `docs/MOBILE.md`.
   makes it cold-start, run its **own boot scrape of `DEFAULT_PLZ`** (`main.py` `lifespan`, ~13
   outbound calls) and only then serve the reset — which deletes everything that boot scrape just
   wrote and scrapes again, hitting the same five publisher pages a second time inside a minute.
-  `scrape.yml` now curls `/health` first (it only answers once startup, boot scrape included, has
-  finished) and waits 60s, so the weekly job stops firing a doubled burst. Measured that Sunday:
-  lidl/rewe/aldi degraded on the second pass, all five fine ten minutes later.
+  Measured on Sunday 2026-07-19: lidl/rewe/aldi degraded on the second pass, all five fine ten
+  minutes later. `scrape.yml` no longer calls `/api/reset` (it scrapes into its own `week.db`), so
+  only a manual reset can fire the doubled burst now: before one, curl `/health` (it answers only
+  once startup, boot scrape included, has finished) and wait 60s.
 
 ## Brochure discovery is pinned by a location cookie
 
